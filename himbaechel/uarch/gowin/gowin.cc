@@ -1422,13 +1422,18 @@ bool GowinImpl::slice_valid(int x, int y, int z) const
         // check implcit LUT(ALU) -> FF connection
         NPNR_ASSERT(!ramw); // XXX shouldn't happen for now
         if (lut || alu) {
-            if (lut && lut->type != id_BLOCKER_LUT) {
+            const bool real_lut = lut && lut->type != id_BLOCKER_LUT;
+            if (real_lut) {
                 src = fast_cell_info.at(lut->flat_index).lut_f;
             } else {
                 src = fast_cell_info.at(alu->flat_index).alu_sum;
             }
             if (ff_data.ff_d != src) {
-                return false;
+                // D from the SEL wire instead: only next to a plain LUT, and only while no wide-LUT mux of this
+                // position takes SEL as its select
+                if (!(gwu.has_FF_SEL() && real_lut && !alu && z < 6 && bels.at(mux_z.at(z)) == nullptr)) {
+                    return false;
+                }
             }
         }
         if (adj_ff) {

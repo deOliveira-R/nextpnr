@@ -39,6 +39,11 @@ CHIP_NEED_BSRAM_DP_CE_FIX   = 0x8000
 CHIP_HAS_5A_HCLK            = 0x10000
 CHIP_HAS_EMPTY_QUADRANT     = 0x20000
 CHIP_HAS_5A_STYLE_IDES      = 0x40000
+CHIP_HAS_FF_SEL             = 0x100000
+
+# Devices whose flip-flops take D from their SEL wire as well as from their LUT. The vendor tool (IDE 1.9.12.04)
+# places an unrelated LUT and DFF in one position on the GW1N-2 that way: D over SELn, REGn_SD = 0 in the slice.
+FF_SEL_DEVICES = {'GW1N-2'}
 
 # Tile flags
 TILE_I3C_CAPABLE_IO        = 0x1
@@ -1346,10 +1351,9 @@ def create_logic_tiletype(chip: Chip, db: chipdb, x: int, y: int, ttyp: int, tde
         tt.add_bel_pin(lut, "F", f"F{i}", PinType.OUTPUT)
         if i < 6 or "HAS_DFF67" in db.chip_flags:
             tt.create_pip(f"F{i}", f"XD{i}", get_tm_class(db, f"F{i}"))
-            # also experimental input for FF using SEL wire - this theory will
-            # allow to place unrelated LUT and FF next to each other
-            # don't create for now
-            #tt.create_pip(f"SEL{i}", f"XD{i}", get_tm_class(db, f"SEL{i}"))
+            # the second input of the flip-flop: its SEL wire, so an unrelated LUT and FF share a position
+            if i < 6 and chip.name in FF_SEL_DEVICES:
+                tt.create_pip(f"SEL{i}", f"XD{i}", get_tm_class(db, f"SEL{i}"))
 
             # FF
             ff = tt.create_bel(f"DFF{i}", "DFF", z =(i * 2 + 1))
@@ -2162,6 +2166,8 @@ def main():
             chip_flags |= CHIP_HAS_EMPTY_QUADRANT;
         if "HAS_5A_IDES" in db.chip_flags:
             chip_flags |= CHIP_HAS_5A_STYLE_IDES
+        if device in FF_SEL_DEVICES:
+            chip_flags |= CHIP_HAS_FF_SEL
 
     X = db.cols;
     Y = db.rows;
