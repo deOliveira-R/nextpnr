@@ -1221,8 +1221,13 @@ void GowinImpl::create_passthrough_luts(void)
                 const int other = SHARED_SD_Z0 + SHARED_SD_Z1 - pos;
                 const CellInfo *o_ff = ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, other * 2 + 1)));
                 const CellInfo *o_lut = ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, other * 2)));
-                d_over_sel = o_ff && o_lut && is_dff(o_ff) && is_lut(o_lut) &&
-                             o_ff->getPort(id_D) != o_lut->getPort(id_F);
+                // there are only 6 ALUs
+                const CellInfo *o_alu =
+                        other < 6 ? ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, other + BelZ::ALU0_Z)))
+                                  : nullptr;
+                const NetInfo *o_src = o_alu ? o_alu->getPort(id_SUM)
+                                             : (o_lut && is_lut(o_lut) ? o_lut->getPort(id_F) : nullptr);
+                d_over_sel = o_ff && is_dff(o_ff) && (o_alu || (o_lut && is_lut(o_lut))) && o_ff->getPort(id_D) != o_src;
             }
             if (!(lut || alu || ramw || d_over_sel)) {
                 if (ctx->debug) {
@@ -1392,8 +1397,10 @@ GowinImpl::FfDSource GowinImpl::ff_d_source(int x, int y, int z) const
     if (!ff || ff->type == id_BLOCKER_FF) {
         return FfDSource::ANY;
     }
-    if (z < 6 && bels.at(z + BelZ::ALU0_Z)) {
-        return FfDSource::F;
+    const CellInfo *alu = z < 6 ? bels.at(z + BelZ::ALU0_Z) : nullptr;
+    if (alu) {
+        return fast_cell_info.at(ff->flat_index).ff_d == fast_cell_info.at(alu->flat_index).alu_sum ? FfDSource::F
+                                                                                                    : FfDSource::SEL;
     }
     const CellInfo *lut = bels.at(z * 2);
     if (!lut || lut->type == id_BLOCKER_LUT) {
@@ -1470,9 +1477,9 @@ bool GowinImpl::slice_valid(int x, int y, int z) const
                 src = fast_cell_info.at(alu->flat_index).alu_sum;
             }
             if (ff_data.ff_d != src) {
-                // D from the SEL wire instead: only next to a plain LUT, and only while no wide-LUT mux of this
-                // position takes SEL as its select
-                if (!(gwu.has_FF_SEL() && real_lut && !alu && bels.at(mux_z.at(z)) == nullptr)) {
+                // D from the SEL wire instead: next to a plain LUT or an ALU (the vendor does both), and only
+                // while no wide-LUT mux of this position takes SEL as its select
+                if (!(gwu.has_FF_SEL() && bels.at(mux_z.at(z)) == nullptr)) {
                     return false;
                 }
             }
