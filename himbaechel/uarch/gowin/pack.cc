@@ -644,13 +644,13 @@ void GowinPacker::run(void)
     pack_alus();
     ctx->check();
 
-    constrain_alu_ffs();
-    ctx->check();
-
     pack_ssram();
     ctx->check();
 
     pack_latches();
+    ctx->check();
+
+    constrain_alu_ffs();
     ctx->check();
 
     constrain_lutffs();

@@ -486,8 +486,9 @@ void GowinPacker::pack_alus(void)
 void GowinPacker::constrain_alu_ffs(void)
 {
     // The two flip-flops of a slice share CLK, CE and the set/reset wire; keep both only when they are alike
+    // (after pack_latches: a latch is a DFF type with the LATCH attribute)
     auto alike = [](const CellInfo *a, const CellInfo *b) {
-        if (a->type != b->type) {
+        if (a->type != b->type || a->attrs.count(id_LATCH) != b->attrs.count(id_LATCH)) {
             return false;
         }
         for (IdString port : {id_CLK, id_CE, id_SET, id_RESET, id_PRESET, id_CLEAR}) {
