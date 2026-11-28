@@ -87,6 +87,11 @@ struct GowinImpl : HimbaechelAPI
 
     // If there is an unused LUT adjacent to FF, use it
     void create_passthrough_luts(void);
+    // Positions whose FFs share the REG0_SD fuse (slices 2 and 3, GW1N-2: CLS2 and CLS3 list the same bits)
+    static constexpr int SHARED_SD_Z0 = 4;
+    static constexpr int SHARED_SD_Z1 = 6;
+    enum class FfDSource { ANY, F, SEL };
+    FfDSource ff_d_source(int x, int y, int z) const;
 
     // Remember HCLK sections that have been reserved to route HCLK signals
     std::set<BelId> routing_reserved_hclk_sections;
@@ -1208,7 +1213,18 @@ void GowinImpl::create_passthrough_luts(void)
             CellInfo *alu = ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, loc.z / 2 + BelZ::ALU0_Z)));
             const CellInfo *ramw = ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, BelZ::RAMW_Z)));
 
-            if (!(lut || alu || ramw)) {
+            // A lone FF whose partner of a shared REG0_SD fuse takes D over SEL takes it over SEL too: no LUT
+            const int pos = loc.z / 2;
+            // (read from the netlist: the pass-through LUTs made in this loop are not in fast_cell_info)
+            bool d_over_sel = false;
+            if (gwu.has_FF_SEL() && gwu.has_DFF6() && (pos == SHARED_SD_Z0 || pos == SHARED_SD_Z1)) {
+                const int other = SHARED_SD_Z0 + SHARED_SD_Z1 - pos;
+                const CellInfo *o_ff = ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, other * 2 + 1)));
+                const CellInfo *o_lut = ctx->getBoundBelCell(ctx->getBelByLocation(Loc(loc.x, loc.y, other * 2)));
+                d_over_sel = o_ff && o_lut && is_dff(o_ff) && is_lut(o_lut) &&
+                             o_ff->getPort(id_D) != o_lut->getPort(id_F);
+            }
+            if (!(lut || alu || ramw || d_over_sel)) {
                 if (ctx->debug) {
                     log_info("Found an unused LUT:%s, ", ctx->nameOfBel(lut_bel));
                 }
@@ -1262,6 +1278,9 @@ void GowinImpl::create_passthrough_luts(void)
 // DFFs must be same type or compatible
 inline bool incompatible_ffs(const CellInfo *ff, const CellInfo *adj_ff)
 {
+    if (ff->attrs.count(id_LATCH) ^ adj_ff->attrs.count(id_LATCH)) {
+        return true;
+    }
     return ff->type != adj_ff->type &&
            ((ff->type == id_DFFS && adj_ff->type != id_DFFR) || (ff->type == id_DFFR && adj_ff->type != id_DFFS) ||
             (ff->type == id_DFFSE && adj_ff->type != id_DFFRE) || (ff->type == id_DFFRE && adj_ff->type != id_DFFSE) ||
@@ -1363,6 +1382,27 @@ bool GowinImpl::dsp_valid(Loc l, IdString bel_type, bool explain_invalid) const
     return true;
 }
 
+// Where the FF of position z takes D from, as placed: F (the LUT or ALU of the position), SEL (a LUT whose output is
+// not the FF's D), or ANY (no FF, or a lone FF: it takes D over SEL, or over F through a pass-through LUT, whichever
+// its partner of a shared REG0_SD fuse needs). ANY keeps the check monotonic: removing a cell never invalidates.
+GowinImpl::FfDSource GowinImpl::ff_d_source(int x, int y, int z) const
+{
+    const auto &bels = fast_logic_cell.at(x, y);
+    const CellInfo *ff = bels.at(z * 2 + 1);
+    if (!ff || ff->type == id_BLOCKER_FF) {
+        return FfDSource::ANY;
+    }
+    if (z < 6 && bels.at(z + BelZ::ALU0_Z)) {
+        return FfDSource::F;
+    }
+    const CellInfo *lut = bels.at(z * 2);
+    if (!lut || lut->type == id_BLOCKER_LUT) {
+        return FfDSource::ANY;
+    }
+    return fast_cell_info.at(ff->flat_index).ff_d == fast_cell_info.at(lut->flat_index).lut_f ? FfDSource::F
+                                                                                                : FfDSource::SEL;
+}
+
 bool GowinImpl::slice_valid(int x, int y, int z) const
 {
     auto &bels = fast_logic_cell.at(x, y);
@@ -1386,7 +1426,7 @@ bool GowinImpl::slice_valid(int x, int y, int z) const
             is_not_blocker(bels.at(4 * 2 + 1)) || is_not_blocker(bels.at(5 * 2 + 1))) {
             return false;
         }
-        if (gwu.has_DFF67()) {
+        if (gwu.has_DFF67() || gwu.has_DFF6()) {
             if (is_not_blocker(bels.at(6 * 2 + 1)) || is_not_blocker(bels.at(7 * 2 + 1))) {
                 return false;
             }
@@ -1431,10 +1471,21 @@ bool GowinImpl::slice_valid(int x, int y, int z) const
             if (ff_data.ff_d != src) {
                 // D from the SEL wire instead: only next to a plain LUT, and only while no wide-LUT mux of this
                 // position takes SEL as its select
-                if (!(gwu.has_FF_SEL() && real_lut && !alu && z < 6 && bels.at(mux_z.at(z)) == nullptr)) {
+                if (!(gwu.has_FF_SEL() && real_lut && !alu && bels.at(mux_z.at(z)) == nullptr)) {
                     return false;
                 }
             }
+        }
+        // Positions 4 and 6 (slices 2 and 3) have one REG0_SD fuse: their FFs take D from the same wire
+        if (gwu.has_FF_SEL() && gwu.has_DFF6() && (z == SHARED_SD_Z0 || z == SHARED_SD_Z1)) {
+            const FfDSource here = ff_d_source(x, y, z);
+            const FfDSource other = ff_d_source(x, y, SHARED_SD_Z0 + SHARED_SD_Z1 - z);
+            if (here != FfDSource::ANY && other != FfDSource::ANY && here != other) {
+                return false;
+            }
+        }
+        if (ff && z == 6 && gwu.has_DFF6() && (!ff->type.in(id_DFF, id_DFFE, id_DFFN, id_DFFNE))) {
+            return false;
         }
         if (adj_ff) {
             if (incompatible_ffs(ff, adj_ff)) {
@@ -1453,8 +1504,9 @@ bool GowinImpl::slice_valid(int x, int y, int z) const
                 return false;
             }
         }
+
         // Check whether the current architecture allows 6 and 7 DFFs
-        if (z > 3 && gwu.has_DFF67()) {
+        if (z > 3 && (gwu.has_DFF67() || gwu.has_DFF6())) {
             // The 4th, 5th, 6th, and 7th DFFs have the same control wires. Let's check this.
             const int adj_top_ff_z = (5 - (z >> 1)) * 4 + 1;
             for (int i = 0; i < 4; i += 2) {
@@ -1469,6 +1521,16 @@ bool GowinImpl::slice_valid(int x, int y, int z) const
                     }
                     if (adj_top_ff_data.ff_ce != ff_data.ff_ce) {
                         return false;
+                    }
+                    // The current chip requires the same DFFs 4, 5, and 6
+                    if (gwu.has_DFF6()) {
+                        if (ff->type != adj_top_ff->type) {
+                            return false;
+                        }
+                        if (ff->attrs.count(id_LATCH) ^ adj_top_ff->attrs.count(id_LATCH)) {
+                            return false;
+                        }
+                        continue;
                     }
                     // It is sufficient to check only one DFF.
                     break;

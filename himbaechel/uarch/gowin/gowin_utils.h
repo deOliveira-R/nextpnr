@@ -128,6 +128,7 @@ struct GowinUtils
 
     // Logic cell structure
     bool has_DFF67(void) const;
+    bool has_DFF6(void) const;
     // the flip-flop of a position can take D from its SEL wire (next to an unrelated LUT)
     bool has_FF_SEL(void) const;
 

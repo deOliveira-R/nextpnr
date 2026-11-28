@@ -39,6 +39,7 @@ CHIP_NEED_BSRAM_DP_CE_FIX   = 0x8000
 CHIP_HAS_5A_HCLK            = 0x10000
 CHIP_HAS_EMPTY_QUADRANT     = 0x20000
 CHIP_HAS_5A_STYLE_IDES      = 0x40000
+CHIP_HAS_DFF6               = 0x80000
 CHIP_HAS_FF_SEL             = 0x100000
 
 # Devices whose flip-flops take D from their SEL wire as well as from their LUT. The vendor tool (IDE 1.9.12.04)
@@ -1349,10 +1350,10 @@ def create_logic_tiletype(chip: Chip, db: chipdb, x: int, y: int, ttyp: int, tde
         for j, inp_name in enumerate(lut_inputs):
             tt.add_bel_pin(lut, f"I{j}", f"{inp_name}{i}", PinType.INPUT)
         tt.add_bel_pin(lut, "F", f"F{i}", PinType.OUTPUT)
-        if i < 6 or "HAS_DFF67" in db.chip_flags:
+        if i < 6 or "HAS_DFF67" in db.chip_flags or (i == 6 and "HAS_DFF6" in db.chip_flags):
             tt.create_pip(f"F{i}", f"XD{i}", get_tm_class(db, f"F{i}"))
             # the second input of the flip-flop: its SEL wire, so an unrelated LUT and FF share a position
-            if i < 6 and chip.name in FF_SEL_DEVICES:
+            if chip.name in FF_SEL_DEVICES:
                 tt.create_pip(f"SEL{i}", f"XD{i}", get_tm_class(db, f"SEL{i}"))
 
             # FF
@@ -2166,6 +2167,8 @@ def main():
             chip_flags |= CHIP_HAS_EMPTY_QUADRANT;
         if "HAS_5A_IDES" in db.chip_flags:
             chip_flags |= CHIP_HAS_5A_STYLE_IDES
+        if "HAS_DFF6" in db.chip_flags:
+            chip_flags |= CHIP_HAS_DFF6;
         if device in FF_SEL_DEVICES:
             chip_flags |= CHIP_HAS_FF_SEL
 
