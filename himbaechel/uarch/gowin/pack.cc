@@ -631,6 +631,9 @@ void GowinPacker::run(void)
     pack_latches();
     ctx->check();
 
+    constrain_alu_ffs();
+    ctx->check();
+
     constrain_lutffs();
     ctx->check();
 

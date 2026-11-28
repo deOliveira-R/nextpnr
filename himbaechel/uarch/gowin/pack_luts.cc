@@ -11,6 +11,8 @@
 #include "pack.h"
 
 #include <cinttypes>
+#include <map>
+#include <tuple>
 
 NEXTPNR_NAMESPACE_BEGIN
 
@@ -477,6 +479,71 @@ void GowinPacker::pack_alus(void)
     for (auto &ncell : new_cells) {
         ctx->cells[ncell->name] = std::move(ncell);
     }
+}
+
+// ===================================
+// glue ALU and FF
+// ===================================
+// A flip-flop on an ALU's SUM goes beside that ALU, so that it takes D from the slice's own F wire: no routing. Without
+// this the placer only finds that position while nothing else may sit next to an ALU (no flip-flop D over SEL).
+void GowinPacker::constrain_alu_ffs(void)
+{
+    // The two flip-flops of a slice share CLK, CE and the set/reset wire; keep both only when they are alike
+    // (after pack_latches: a latch is a DFF type with the LATCH attribute)
+    auto alike = [](const CellInfo *a, const CellInfo *b) {
+        if (a->type != b->type || a->attrs.count(id_LATCH) != b->attrs.count(id_LATCH)) {
+            return false;
+        }
+        for (IdString port : {id_CLK, id_CE, id_SET, id_RESET, id_PRESET, id_CLEAR}) {
+            if (a->getPort(port) != b->getPort(port)) {
+                return false;
+            }
+        }
+        return true;
+    };
+    // ALU position in its chain: (chain, column offset, ALU index in the column) -> the flip-flop on its SUM
+    std::map<std::tuple<IdString, int, int>, CellInfo *> sum_ff;
+    std::map<std::tuple<IdString, int, int>, CellInfo *> alu_at;
+    for (auto &cell : ctx->cells) {
+        CellInfo *ci = cell.second.get();
+        if (!is_alu(ci) || ci->cluster == ClusterId()) {
+            continue;
+        }
+        const int idx = ci->constr_z - (ci->constr_abs_z ? BelZ::ALU0_Z : 0);
+        const auto key = std::make_tuple(ci->cluster, ci->constr_x, idx);
+        alu_at[key] = ci;
+        NetInfo *sum = ci->getPort(id_SUM);
+        if (sum == nullptr) {
+            continue;
+        }
+        for (auto &usr : sum->users) {
+            if (is_dff(usr.cell) && usr.port == id_D && usr.cell->cluster == ClusterId()) {
+                sum_ff[key] = usr.cell;
+                break;
+            }
+        }
+    }
+    int constrained = 0;
+    for (auto &entry : sum_ff) {
+        const auto &[chain, col, idx] = entry.first;
+        CellInfo *ff = entry.second;
+        if (idx & 1) {
+            // the first flip-flop of the slice has it; the second joins only if alike
+            auto first = sum_ff.find(std::make_tuple(chain, col, idx - 1));
+            if (first != sum_ff.end() && !alike(first->second, ff)) {
+                continue;
+            }
+        }
+        const CellInfo *alu = alu_at.at(entry.first);
+        ff->cluster = chain;
+        ctx->cells.at(chain)->constr_children.push_back(ff);
+        ff->constr_abs_z = true;
+        ff->constr_x = alu->constr_x;
+        ff->constr_y = alu->constr_y;
+        ff->constr_z = 2 * idx + 1;
+        ++constrained;
+    }
+    log_info("Constrained %d ALUFF pairs.\n", constrained);
 }
 
 // ===================================
