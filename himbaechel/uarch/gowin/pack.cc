@@ -644,6 +644,9 @@ void GowinPacker::run(void)
     pack_alus();
     ctx->check();
 
+    constrain_alu_ffs();
+    ctx->check();
+
     pack_ssram();
     ctx->check();
 

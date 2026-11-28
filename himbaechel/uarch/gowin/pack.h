@@ -34,6 +34,7 @@ struct GowinPacker
     // LUTs
     void pack_wideluts(void);
     void pack_alus(void);
+    void constrain_alu_ffs(void);
     void pack_ssram(void);
     void pack_inv(void);
 
