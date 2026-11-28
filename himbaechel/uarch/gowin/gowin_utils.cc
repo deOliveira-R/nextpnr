@@ -399,10 +399,12 @@ bool GowinUtils::has_DFF67(void) const
     return extra->chip_flags & Extra_chip_data_POD::HAS_DFF67;
 }
 
+// The chip can feed a flip-flop over SEL, and the user asked for it (--vopt ff_sel): SEL is a 9:1 mux against the
+// 28:1 of a LUT input, so using it trades routing effort for density
 bool GowinUtils::has_FF_SEL(void) const
 {
     const Extra_chip_data_POD *extra = reinterpret_cast<const Extra_chip_data_POD *>(ctx->chip_info->extra_data.get());
-    return extra->chip_flags & Extra_chip_data_POD::HAS_FF_SEL;
+    return (extra->chip_flags & Extra_chip_data_POD::HAS_FF_SEL) && ctx->settings.count(id_FF_SEL);
 }
 
 bool GowinUtils::has_DFF6(void) const

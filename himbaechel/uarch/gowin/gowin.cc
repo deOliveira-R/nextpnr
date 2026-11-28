@@ -147,6 +147,7 @@ po::options_description GowinImpl::getUArchOptions()
     specific.add_options()("oreg_in_iob", "place output registers in IOB");
     specific.add_options()("ioreg_in_iob", "place I/O registers in IOB");
     specific.add_options()("disable_gp_clock_routing", "disable clock network routing from GP pins");
+    specific.add_options()("ff_sel", "let a flip-flop take D over SEL next to an unrelated LUT or ALU (denser, more routing)");
     specific.add_options()("sspi_as_gpio", "use SSPI pins as GPIO");
     specific.add_options()("i2c_as_gpio", "use I2C pins as GPIO");
     return specific;
@@ -251,6 +252,11 @@ void GowinImpl::init(Context *ctx)
     }
     if (args.options.count("ioreg_in_iob")) {
         ctx->settings[id_IOREG_IN_IOB] = Property(1);
+    }
+
+    // flip-flop D over SEL next to an unrelated LUT or ALU (chips with HAS_FF_SEL)
+    if (args.options.count("ff_sel")) {
+        ctx->settings[id_FF_SEL] = Property(1);
     }
 
     // smart clock routing

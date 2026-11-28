@@ -1446,6 +1446,7 @@ X(SEG_WIRES_TO_ISOLATE)
 
 // routing params
 X(NO_GP_CLOCK_ROUTING)
+X(FF_SEL)
 
 // gw5a alu
 X(CIN_NETTYPE)
